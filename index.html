@@ -105,7 +105,7 @@ function show(d) {
   ema.setData(d.map(x => ({time: x.time, value: e += (x.close - e) * 2 / 51})));
   const ch = last.close - prev.close;
   el('legend').innerHTML = '';
-  el('legend').append(`${sym()} · ${el('tf').value} · ${crypto(sym()) ? 'Binance' : 'Twelve Data'}`, document.createElement('br'), `${last.close}  ${ch >= 0 ? '+' : ''}${ch.toFixed(dec)} (${(ch / prev.close * 100).toFixed(2)}%)`);
+  el('legend').append(`v9 · ${sym()} · ${el('tf').value} · ${crypto(sym()) ? 'Binance' : 'Twelve Data'}`, document.createElement('br'), `${last.close}  ${ch >= 0 ? '+' : ''}${ch.toFixed(dec)} (${(ch / prev.close * 100).toFixed(2)}%)`);
   el('legend').style.color = ch >= 0 ? '#2bbd9f' : '#ff5d6a';
 }
 async function get(s, tf) {
@@ -235,6 +235,11 @@ function paint() {
   g.clearRect(0, 0, w, h);
   if (!axis()) return;
   smcDraw();
+  if (picking) {
+    g.fillStyle = '#2962ff22'; g.fillRect(cur[0], 0, w - cur[0], h);
+    g.strokeStyle = g.fillStyle = '#2962ff'; g.lineWidth = 2; line([cur[0], 0], [cur[0], h]);
+    g.font = '22px sans-serif'; g.fillText('✂', cur[0] - 10, h / 2);
+  }
   el('edit').hidden = !sel;
   el('retext').hidden = sel?.k !== 'text';
   list().forEach(render);
@@ -258,12 +263,13 @@ function near(x, y) {
   }
 }
 chart.subscribeClick(ev => {
-  if (picking) return pick(ev.time);
+  if (picking) return;
   const h = !tool && ev.point && axis() && near(ev.point.x, ev.point.y);
   if (h) { setTool('sel'); sel = h[0]; el('color').value = sel.c || '#2962ff'; el('width').value = sel.w || 2; el('alpha').value = 100 * (sel.o ?? (filled(sel.k) ? .2 : 1)); }
 });
 cv.onpointerdown = ev => {
   if (!axis()) return;
+  if (picking) { cv.setPointerCapture(ev.pointerId); drag = {cut: true}; cur = [ev.offsetX, ev.offsetY]; return; }
   cv.setPointerCapture(ev.pointerId);
   const x = ev.offsetX, y = ev.offsetY;
   drag = {x, y, moved: false};
@@ -281,6 +287,7 @@ cv.onpointerdown = ev => {
 };
 cv.onpointermove = ev => {
   if (!drag) return;
+  if (drag.cut) { cur = [ev.offsetX, ev.offsetY]; return; }
   const x = ev.offsetX, y = ev.offsetY, dx = x - drag.x, dy = y - drag.y;
   if (Math.hypot(dx, dy) > 8) drag.moved = true;
   if (tool === 'brush') draft.p.push(point(x, y));
@@ -295,6 +302,7 @@ cv.onpointermove = ev => {
 cv.onpointercancel = () => { drag = draft = null; };
 cv.onpointerup = () => {
   if (!drag) return;
+  if (drag.cut) { drag = null; const [a, w] = axis(); return pick(Math.round((cur[0] - a) / w)); }
   const {moved, fresh} = drag; drag = null;
   if (tool === 'sel') return save();
   if (tool === 'brush') { snap(); list().push(draft); save(); draft = null; return; }
@@ -344,11 +352,10 @@ let full = null, cut = 0, player = null, pos = null, lines = [], done = [], pick
 function stats(note = '') { const w = done.filter(r => r > 0).length; el('stats').textContent = `${note} Trades: ${done.length} | Guul: ${done.length ? Math.round(w / done.length * 100) : 0}% | Wadar: ${done.reduce((a, r) => a + r, 0).toFixed(2)}%`; }
 function pause() { clearInterval(player); player = null; el('play').textContent = '▶'; }
 function clearPos() { lines.forEach(l => candles.removePriceLine(l)); lines = []; pos = null; }
-function endReplay() { pause(); clearPos(); full = null; picking = false; done = []; el('replay').hidden = true; el('rp').textContent = '⏪ Replay'; }
-function pick(time) {
-  const i = bars.findIndex(d => d.time === time);
-  if (i < 1) return;
-  picking = false; clearTimeout(timer); run++; full = bars; cut = i + 1;
+function endReplay() { pause(); clearPos(); full = null; picking = false; cv.style.pointerEvents = 'none'; done = []; el('replay').hidden = true; el('rp').textContent = '⏪ Replay'; }
+function pick(n) {
+  const i = Math.max(1, Math.min(bars.length - 2, n));
+  picking = false; cv.style.pointerEvents = 'none'; clearTimeout(timer); run++; full = bars; cut = i + 1;
   show(full.slice(0, cut)); chart.timeScale().scrollToRealTime(); stats('Replay.');
 }
 function exit(price, why) { const r = (price / pos.entry - 1) * 100 * pos.side; done.push(r); clearPos(); stats(`${why}: ${r.toFixed(2)}%.`); }
@@ -373,7 +380,7 @@ function enter(side) {
 el('rp').onclick = () => {
   if (full || picking) return restart();
   if (!axis()) return;
-  setTool(''); picking = true; el('replay').hidden = false; el('rp').textContent = '✕ Ka bax Replay'; el('stats').textContent = 'Taabo shumaca aad ka bilaabayso.';
+  setTool(''); picking = true; cv.style.pointerEvents = 'auto'; cur = [cv.width * .6, cv.height / 2]; el('replay').hidden = false; el('rp').textContent = '✕ Ka bax Replay'; el('stats').textContent = 'Jiid khadka ✂ oo ku sii daa meesha aad ka jarayso.';
 };
 el('play').onclick = () => { if (player) return pause(); if (!full) return; el('play').textContent = '⏸'; player = setInterval(next, 700); };
 el('next').onclick = () => { pause(); next(); };
