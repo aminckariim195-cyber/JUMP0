@@ -393,33 +393,86 @@ el('share').onclick = () => {
   c.drawImage(cv, 0, 0, shot.width * cv.width / el('chart').clientWidth, shot.height * cv.height / el('chart').clientHeight);
   const a = document.createElement('a'); a.href = shot.toDataURL(); a.download = sym().replace('/', '') + '.png'; a.click();
 };
-let coins = [];
-el('wl').onclick = () => {
-  let mine = read('watch2', ['BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'BNBUSDT', 'EUR/USD', 'XAU/USD', 'AAPL', 'TSLA']);
-  const w = el('watch'), make = (tag, props) => Object.assign(document.createElement(tag), props);
-  const input = make('input', {placeholder: 'Raadi coin, tusaale PEPE', autocomplete: 'off'});
-  input.style.cssText = 'width:100%;padding:12px;border-radius:8px';
-  const box = make('div', {});
-  const open = s => { w.hidden = true; el('sym').value = s; restart(); };
-  const row = (s, icon, act) => {
-    const r = make('div', {}); r.style.display = 'flex';
-    const b = make('button', {textContent: s, onclick: () => open(s)}), x = make('button', {textContent: icon, onclick: act});
-    x.style.width = '64px'; x.style.textAlign = 'center'; r.append(b, x); return r;
-  };
-  const add = s => { if (!mine.includes(s)) mine.push(s); write('watch2', mine); input.value = ''; draw(); };
-  function draw() {
-    const q = input.value.trim().toUpperCase();
-    if (!q) return box.replaceChildren(...mine.map(s => row(s, '✕', () => { mine = mine.filter(m => m !== s); write('watch2', mine); draw(); })));
-    const found = coins.filter(c => c.includes(q)).slice(0, 30);
-    if (!found.includes(q)) found.push(q);
-    box.replaceChildren(...found.map(s => row(s, mine.includes(s) ? '✓' : '+', () => add(s))));
+// ---- watchlists, gainers, losers ----
+let lists = read('lists3', null) || [{name: 'Watchlist', items: read('watch2', ['AAPL', 'TSLA', 'NFLX', 'XAU/USD', 'XAG/USD', 'BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'EUR/USD', 'GBP/USD'])}];
+let tab = 0, tick = {}, quotes = read('quotes', {}), closed = {}, asking = false;
+const keep = () => write('lists3', lists);
+const make = (tag, text, props) => Object.assign(document.createElement(tag), {textContent: text}, props);
+const kind = x => crypto(x) ? 'Crypto' : /^(XAU|XAG|XPT|WTI|XBR)\//.test(x) ? 'Futures' : x.includes('/') ? 'Forex' : 'Stocks';
+const search = make('input', '', {placeholder: 'Ku dar coin / stock / forex', autocomplete: 'off'});
+search.style.cssText = 'width:100%;padding:12px;border-radius:8px;margin:6px 0';
+const tabs = make('div', ''), body = make('div', '');
+tabs.style.cssText = 'display:flex;overflow-x:auto;gap:6px';
+el('watch').replaceChildren(tabs, search, body);
+async function tickers() {
+  try {
+    const all = await (await fetch('https://fapi.binance.com/fapi/v1/ticker/24hr')).json();
+    tick = Object.fromEntries(all.filter(t => crypto(t.symbol) && t.closeTime > Date.now() - 36e5).map(t => [t.symbol, {price: +t.lastPrice, pct: +t.priceChangePercent, vol: +t.quoteVolume}]));
+    render();
+  } catch (e) {}
+}
+// stocks and forex: the free key allows only a few quotes a minute, so cache them
+async function askQuotes() {
+  const key = read('tdkey', '');
+  if (!key || asking || typeof tab !== 'number') return;
+  asking = true;
+  const old = lists[tab].items.filter(x => !crypto(x) && !(Date.now() - quotes[x]?.at < 6e5)).slice(0, 7);
+  for (const x of old) {
+    try {
+      const q = await (await fetch(`https://api.twelvedata.com/quote?symbol=${encodeURIComponent(x)}&apikey=${encodeURIComponent(key)}`)).json();
+      if (q.code === 429) break;
+      quotes[x] = q.close ? {price: +q.close, pct: +q.percent_change, at: Date.now()} : {at: Date.now()};
+      write('quotes', quotes); render();
+    } catch (e) { break; }
   }
-  input.oninput = draw;
-  w.replaceChildren(input, box); w.hidden = false; draw();
-  if (!coins.length) fetch('https://fapi.binance.com/fapi/v1/exchangeInfo').then(r => r.json())
-    .then(j => { coins = j.symbols.filter(x => x.status === 'TRADING').map(x => x.symbol); draw(); })
-    .catch(() => { input.placeholder = 'Liiska lama soo dejin; magaca oo dhan qor'; });
-};
+  asking = false;
+}
+function row(x, icon, act) {
+  const r = make('div', ''), q = crypto(x) ? tick[x] : quotes[x];
+  r.style.cssText = 'display:flex;border-bottom:1px solid #2a2e39;align-items:center';
+  const b = make('button', '', {onclick: () => { el('watch').hidden = true; el('sym').value = x; restart(); }});
+  b.style.cssText = 'display:flex;justify-content:space-between;border:0;flex:1';
+  const right = make('span', q?.price !== undefined ? `${q.price}  ${q.pct >= 0 ? '+' : ''}${q.pct.toFixed(2)}%` : '—');
+  right.style.color = q?.pct >= 0 ? '#089981' : q?.pct < 0 ? '#f23645' : '#888';
+  b.append(make('b', x), right);
+  const a = make('button', icon, {onclick: act}); a.style.cssText = 'width:48px;text-align:center;border:0';
+  r.append(b, a); return r;
+}
+function chip(text, on, act) {
+  const c = make('button', text, {onclick: act});
+  c.style.cssText = `width:auto;flex:none;padding:8px 12px;border:0;border-radius:6px;background:${on ? '#2962ff' : '#2a2e39'}`;
+  return c;
+}
+function render() {
+  const go = t => () => { tab = t; search.value = ''; render(); askQuotes(); };
+  tabs.replaceChildren(...lists.map((l, i) => chip(l.name, tab === i, go(i))),
+    chip('+ Add list', false, () => { const n = prompt('Magaca liiska:'); if (n) { lists.push({name: n, items: []}); keep(); go(lists.length - 1)(); } }),
+    chip('Gainers', tab === 'up', go('up')), chip('Losers', tab === 'down', go('down')));
+  const q = search.value.trim().toUpperCase(), mine = lists[typeof tab === 'number' ? tab : 0];
+  const add = x => () => { if (!mine.items.includes(x)) mine.items.push(x); keep(); search.value = ''; render(); askQuotes(); };
+  if (q) {
+    const found = Object.keys(tick).filter(x => x.includes(q)).slice(0, 30);
+    if (!found.includes(q)) found.push(q);
+    return body.replaceChildren(make('p', 'Ku dar: ' + mine.name), ...found.map(x => row(x, mine.items.includes(x) ? '✓' : '+', add(x))));
+  }
+  if (typeof tab !== 'number') {
+    const top = Object.keys(tick).filter(x => x.endsWith('USDT') && tick[x].vol > 5e6 && (tab === 'up' ? tick[x].pct > 0 : tick[x].pct < 0))
+      .sort((a, b) => (tick[b].pct - tick[a].pct) * (tab === 'up' ? 1 : -1)).slice(0, 30);
+    return body.replaceChildren(make('p', 'Crypto futures · 24h'), ...top.map(x => row(x, mine.items.includes(x) ? '✓' : '+', add(x))));
+  }
+  const out = [];
+  for (const k of ['Stocks', 'Futures', 'Crypto', 'Forex']) {
+    const items = mine.items.filter(x => kind(x) === k);
+    if (!items.length) continue;
+    out.push(chip((closed[k] ? '› ' : '⌄ ') + k, false, () => { closed[k] = !closed[k]; render(); }));
+    if (!closed[k]) out.push(...items.map(x => row(x, '✕', () => { mine.items = mine.items.filter(m => m !== x); keep(); render(); })));
+  }
+  if (lists.length > 1) out.push(chip('Tirtir liiskan', false, () => { if (confirm('Tirtir ' + mine.name + '?')) { lists.splice(tab, 1); tab = 0; keep(); render(); } }));
+  body.replaceChildren(...out);
+}
+search.oninput = render;
+el('wl').onclick = () => { el('watch').hidden = false; render(); tickers(); askQuotes(); };
+setInterval(() => { if (!el('watch').hidden && !document.hidden) tickers(); }, 15000);
 el('home').onclick = () => el('watch').hidden = true;
 el('key').onclick = () => { const k = prompt('Twelve Data API key (bilaash: twelvedata.com):', read('tdkey', '')); if (k !== null) { write('tdkey', k.trim()); restart(); } };
 paint(); restart();
