@@ -26,7 +26,7 @@ select,input{font:inherit;border:0;background:#fff;color:#111}#sym{font-weight:7
 </style></head><body>
 <div id="wrap"><div id="chart"></div><canvas id="draw"></canvas><div id="legend"></div><div id="tools"></div><div id="watch" hidden></div><div id="menu" hidden></div><div id="edit" hidden><input id="alpha" type="range" min="5" max="100" aria-label="Midabka xooggiisa"><input id="color" type="color" value="#2962ff"><select id="width"><option value="1">1px</option><option value="2" selected>2px</option><option value="4">4px</option></select><button id="retext">Qoraal</button><button id="remove">🗑</button></div></div>
 <div id="replay" hidden><button id="play">▶</button><button id="next">⏭</button><button id="long" style="background:#089981">Long</button><button id="short" style="background:#f23645">Short</button><button id="close">Xir</button> SL%<input id="sl" type="number" value="1"> TP%<input id="tp" type="number" value="2"><div id="stats"></div></div>
-<div class="bar"><input id="sym" value="BTCUSDT"><select id="tf"></select><button id="pen">✎</button><button id="ind">EMA</button><button id="undo">↶</button><button id="redo">↷</button><button id="full">⛶</button><button id="share">⇪</button></div>
+<div class="bar"><input id="sym" value="BTCUSDT"><select id="tf"></select><button id="pen">✎</button><button id="ind">EMA</button><button id="smc" style="font-weight:700">SMC</button><button id="undo">↶</button><button id="redo">↷</button><button id="full">⛶</button><button id="share">⇪</button></div>
 <div class="bar"><button id="wl">Watchlist</button><button id="home">Chart</button><button id="rp">⏪ Replay</button><button id="key">API key</button></div>
 <script>
 const el = i => document.getElementById(i);
@@ -46,8 +46,56 @@ const sym = () => el('sym').value.trim().toUpperCase();
 const crypto = s => /(USDT|USDC)$/.test(s);
 let bars = [], run = 0, timer;
 
+// ---- Smart Money Concepts (closed candles only) ----
+function analyze(d, len = 5) {
+  const breaks = [], highs = [], lows = [];
+  let obs = [], fvgs = [], sh = null, sl = null, trend = 0;
+  for (let i = 0; i < d.length; i++) {
+    const c = d[i], k = i - len;
+    if (k >= len) {
+      const win = d.slice(k - len, i + 1);
+      if (win.every((x, j) => j === len || x.high < d[k].high)) highs.push(sh = {i: k, p: d[k].high});
+      if (win.every((x, j) => j === len || x.low > d[k].low)) lows.push(sl = {i: k, p: d[k].low});
+    }
+    // drop zones and levels that price has already taken
+    obs = obs.filter(z => z.up ? c.close >= z.lo : c.close <= z.hi);
+    fvgs = fvgs.filter(z => z.up ? c.low > z.lo : c.high < z.hi);
+    highs.forEach(h => { if (!h.taken && i > h.i && c.high > h.p) h.taken = true; });
+    lows.forEach(l => { if (!l.taken && i > l.i && c.low < l.p) l.taken = true; });
+    for (const [lv, dir] of [[sh, 1], [sl, -1]]) {
+      if (!lv || (c.close - lv.p) * dir <= 0) continue;
+      breaks.push({from: lv.i, to: i, p: lv.p, up: dir > 0, name: trend === -dir ? 'CHoCH' : 'BOS'});
+      trend = dir;
+      // order block: last opposite candle before the break
+      for (let j = i - 1; j >= lv.i; j--) if ((d[j].close - d[j].open) * dir < 0) { obs.push({i: j, hi: d[j].high, lo: d[j].low, up: dir > 0}); break; }
+      if (dir > 0) sh = null; else sl = null;
+    }
+    if (i > 1 && c.low > d[i - 2].high) fvgs.push({i: i - 2, hi: c.low, lo: d[i - 2].high, up: true});
+    if (i > 1 && c.high < d[i - 2].low) fvgs.push({i: i - 2, hi: d[i - 2].low, lo: c.high, up: false});
+  }
+  const last = (a, up, n) => a.filter(z => z.up === up).slice(-n);
+  return {breaks: breaks.slice(-8),
+    obs: [...last(obs, true, 2), ...last(obs, false, 2)],
+    fvgs: [...last(fvgs, true, 2), ...last(fvgs, false, 2)],
+    bsl: highs.filter(h => !h.taken).slice(-2), ssl: lows.filter(l => !l.taken).slice(-2)};
+}
+let smcData = null, smcOn = read('smc', false);
+function smcDraw() {
+  if (!smcOn || !smcData) return;
+  const [a, w] = axis(), X = i => a + i * w, Y = p => candles.priceToCoordinate(p), W = cv.width;
+  g.save(); g.font = '10px sans-serif'; g.lineWidth = 1;
+  const zone = (z, color, name) => { g.fillStyle = color; g.fillRect(X(z.i), Y(z.hi), W - X(z.i), Y(z.lo) - Y(z.hi)); g.fillStyle = '#d1d4dc'; g.fillText(name, W - 26, (Y(z.hi) + Y(z.lo)) / 2 + 3); };
+  smcData.fvgs.forEach(z => zone(z, z.up ? '#08998122' : '#f2364522', 'FVG'));
+  smcData.obs.forEach(z => zone(z, z.up ? '#2962ff44' : '#ff980044', 'OB'));
+  const level = (x1, x2, p, color, name, dash) => { g.strokeStyle = g.fillStyle = color; g.setLineDash(dash); g.beginPath(); g.moveTo(x1, Y(p)); g.lineTo(x2, Y(p)); g.stroke(); g.fillText(name, (x1 + x2) / 2 - 12, Y(p) - 3); };
+  smcData.breaks.forEach(b => level(X(b.from), X(b.to), b.p, b.up ? '#2bbd9f' : '#ff5d6a', b.name, []));
+  smcData.bsl.forEach(h => level(X(h.i), W, h.p, '#e0a100', 'BSL', [3, 3]));
+  smcData.ssl.forEach(l => level(X(l.i), W, l.p, '#e0a100', 'SSL', [3, 3]));
+  g.restore();
+}
 function show(d) {
   bars = d;
+  smcData = analyze(full ? d : d.slice(0, -1));
   const last = d.at(-1), prev = d.at(-2) || last;
   const dec = Math.min(8, Math.max(2, ...d.slice(-30).map(x => (String(x.close).split('.')[1] || '').length)));
   candles.applyOptions({priceFormat: {type: 'price', precision: dec, minMove: 10 ** -dec}});
@@ -82,7 +130,7 @@ async function load(id) {
 }
 function restart() {
   clearTimeout(timer); endReplay(); setTool('');
-  bars = []; candles.setData([]); ema.setData([]); vol.setData([]);
+  bars = []; smcData = null; candles.setData([]); ema.setData([]); vol.setData([]);
   chart.priceScale('right').applyOptions({autoScale: true});
   el('legend').textContent = 'Waa la soo dejinayaa…'; load(++run);
 }
@@ -186,6 +234,7 @@ function paint() {
   if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
   g.clearRect(0, 0, w, h);
   if (!axis()) return;
+  smcDraw();
   el('edit').hidden = !sel;
   el('retext').hidden = sel?.k !== 'text';
   list().forEach(render);
@@ -333,6 +382,9 @@ el('sym').onchange = el('tf').onchange = restart;
 el('sym').onfocus = () => el('sym').select();
 el('pen').onclick = () => { el('menu').hidden = true; el('tools').hidden = !el('tools').hidden; setTool(''); };
 el('ind').onclick = () => ema.applyOptions({visible: !ema.options().visible});
+const smcLook = () => el('smc').style.color = smcOn ? '#2962ff' : '#888';
+el('smc').onclick = () => { smcOn = !smcOn; write('smc', smcOn); smcLook(); };
+smcLook();
 el('undo').onclick = () => history(undo, redo);
 el('redo').onclick = () => history(redo, undo);
 el('full').onclick = () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.();
