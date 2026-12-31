@@ -397,6 +397,9 @@ el('share').onclick = () => {
 let lists = read('lists3', null) || [{name: 'Watchlist', items: read('watch2', ['AAPL', 'TSLA', 'NFLX', 'XAU/USD', 'XAG/USD', 'BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'EUR/USD', 'GBP/USD'])}];
 let tab = 0, tick = {}, quotes = read('quotes', {}), closed = {}, asking = false;
 const keep = () => write('lists3', lists);
+let adding = false;
+const OTHER = ('AAPL AMZN AMD BABA COIN GOOGL META MSFT MSTR NFLX NVDA PLTR TSLA ' +
+  'XAU/USD XAG/USD WTI/USD EUR/USD GBP/USD USD/JPY USD/CHF AUD/USD USD/CAD NZD/USD EUR/GBP EUR/JPY GBP/JPY').split(' ');
 const make = (tag, text, props) => Object.assign(document.createElement(tag), {textContent: text}, props);
 const kind = x => crypto(x) ? 'Crypto' : /^(XAU|XAG|XPT|WTI|XBR)\//.test(x) ? 'Futures' : x.includes('/') ? 'Forex' : 'Stocks';
 const search = make('input', '', {placeholder: 'Ku dar coin / stock / forex', autocomplete: 'off'});
@@ -427,10 +430,10 @@ async function askQuotes() {
   }
   asking = false;
 }
-function row(x, icon, act) {
+function row(x, icon, act, main) {
   const r = make('div', ''), q = crypto(x) ? tick[x] : quotes[x];
   r.style.cssText = 'display:flex;border-bottom:1px solid #2a2e39;align-items:center';
-  const b = make('button', '', {onclick: () => { el('watch').hidden = true; el('sym').value = x; restart(); }});
+  const b = make('button', '', {onclick: main || (() => { el('watch').hidden = true; el('sym').value = x; restart(); })});
   b.style.cssText = 'display:flex;justify-content:space-between;border:0;flex:1';
   const right = make('span', q?.price !== undefined ? `${q.price}  ${q.pct >= 0 ? '+' : ''}${q.pct.toFixed(2)}%` : '—');
   right.style.color = q?.pct >= 0 ? '#089981' : q?.pct < 0 ? '#f23645' : '#888';
@@ -444,16 +447,21 @@ function chip(text, on, act) {
   return c;
 }
 function render() {
-  const go = t => () => { tab = t; search.value = ''; render(); askQuotes(); };
+  const go = t => () => { tab = t; adding = false; search.value = ''; render(); askQuotes(); };
   tabs.replaceChildren(...lists.map((l, i) => chip(l.name, tab === i, go(i))),
-    chip('+ Add list', false, () => { const n = prompt('Magaca liiska:'); if (n) { lists.push({name: n, items: []}); keep(); go(lists.length - 1)(); } }),
+    chip('+ Add list', false, () => { const n = prompt('Magaca liiska:'); if (n) { lists.push({name: n, items: []}); keep(); go(lists.length - 1)(); adding = true; render(); search.focus(); } }),
     chip('Gainers', tab === 'up', go('up')), chip('Losers', tab === 'down', go('down')));
   const q = search.value.trim().toUpperCase(), mine = lists[typeof tab === 'number' ? tab : 0];
   const add = x => () => { if (!mine.items.includes(x)) mine.items.push(x); keep(); search.value = ''; render(); askQuotes(); };
-  if (q) {
-    const found = Object.keys(tick).filter(x => x.includes(q)).slice(0, 30);
-    if (!found.includes(q)) found.push(q);
-    return body.replaceChildren(make('p', 'Ku dar: ' + mine.name), ...found.map(x => row(x, mine.items.includes(x) ? '✓' : '+', add(x))));
+  if (q || adding) {
+    const all = [...Object.keys(tick).sort((a, b) => tick[b].vol - tick[a].vol), ...OTHER];
+    // names that start with what was typed come first
+    const found = all.filter(x => x.includes(q)).sort((a, b) => b.startsWith(q) - a.startsWith(q)).slice(0, 50);
+    if (q && !found.includes(q)) found.push(q);
+    const toggle = x => () => { const n = mine.items.indexOf(x); if (n < 0) mine.items.push(x); else mine.items.splice(n, 1); keep(); render(); };
+    return body.replaceChildren(make('p', 'Dooro, kadibna Dhammee · ' + mine.name),
+      chip('✓ Dhammee', true, () => { adding = false; search.value = ''; render(); askQuotes(); }),
+      ...found.map(x => row(x, mine.items.includes(x) ? '✓' : '+', toggle(x), toggle(x))));
   }
   if (typeof tab !== 'number') {
     const top = Object.keys(tick).filter(x => x.endsWith('USDT') && tick[x].vol > 5e6 && (tab === 'up' ? tick[x].pct > 0 : tick[x].pct < 0))
