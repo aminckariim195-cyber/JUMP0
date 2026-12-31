@@ -1,0 +1,374 @@
+<!doctype html><html lang="so"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1"><title>JUMP0 Charts</title><link rel="manifest" href="manifest.json"><link rel="icon" href="icon-192.png"><meta name="theme-color" content="#0f0f0f">
+<script src="https://cdn.jsdelivr.net/npm/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js"></script>
+<style>
+:root{color-scheme:dark}*{box-sizing:border-box}
+html,body{height:100%;margin:0;background:#0f0f0f;color:#d1d4dc;font:14px system-ui,sans-serif;overflow:hidden}
+body{display:flex;flex-direction:column}
+#wrap{flex:1;min-height:0;position:relative}#chart,#draw{position:absolute;left:0;top:0}#chart{width:100%;height:100%}
+#draw{z-index:3;pointer-events:none;touch-action:none}
+#legend{position:absolute;left:8px;top:6px;z-index:4;pointer-events:none;font-size:13px}
+#tools{position:absolute;left:2px;top:52px;bottom:36px;width:44px;z-index:5;background:#fff;border-radius:8px;overflow-y:auto;text-align:center}
+button{border:0;background:none;color:inherit;padding:6px 8px;font:inherit;white-space:nowrap}
+#tools button{color:#111;width:44px;height:40px;padding:6px}#tools .on{background:#cfe3ff}
+svg{width:26px;height:26px;fill:none;stroke:currentColor;stroke-width:1.6}
+.bar{background:#fff;color:#111;display:flex;align-items:center;justify-content:space-between;padding:4px;border-top:1px solid #ddd;overflow-x:auto;flex:none}
+select,input{font:inherit;border:0;background:#fff;color:#111}#sym{font-weight:700;width:96px;text-transform:uppercase}
+#replay{background:#1e222d;padding:4px;flex:none}#replay button{background:#2a2e39;margin:2px;border-radius:5px}#replay input{width:44px;margin-right:6px}
+#watch{position:absolute;inset:0;z-index:9;background:#0f0f0f;overflow:auto;padding:8px}
+#watch button{display:block;width:100%;text-align:left;padding:14px;border-bottom:1px solid #2a2e39}
+#edit{position:absolute;left:52px;right:8px;bottom:34px;z-index:6;background:#fff;color:#111;border-radius:8px;display:flex;align-items:center;gap:6px;padding:6px;overflow-x:auto}
+#edit .c{width:26px;height:26px;border-radius:50%;padding:0;flex:none}#edit input{width:30px;height:30px;padding:0;flex:none}
+#menu{position:absolute;left:50px;top:52px;max-height:calc(100% - 100px);overflow-y:auto;z-index:7;background:#1e222d;border-radius:8px;min-width:210px;box-shadow:0 4px 20px #000a}
+#menu button{display:flex;align-items:center;gap:10px;width:100%;padding:9px 12px}#menu small{display:block;padding:8px 12px 2px;color:#868993}
+#edit #alpha{width:90px}
+[hidden]{display:none!important}
+</style></head><body>
+<div id="wrap"><div id="chart"></div><canvas id="draw"></canvas><div id="legend"></div><div id="tools"></div><div id="watch" hidden></div><div id="menu" hidden></div><div id="edit" hidden><input id="alpha" type="range" min="5" max="100" aria-label="Midabka xooggiisa"><input id="color" type="color" value="#2962ff"><select id="width"><option value="1">1px</option><option value="2" selected>2px</option><option value="4">4px</option></select><button id="retext">Qoraal</button><button id="remove">🗑</button></div></div>
+<div id="replay" hidden><button id="play">▶</button><button id="next">⏭</button><button id="long" style="background:#089981">Long</button><button id="short" style="background:#f23645">Short</button><button id="close">Xir</button> SL%<input id="sl" type="number" value="1"> TP%<input id="tp" type="number" value="2"><div id="stats"></div></div>
+<div class="bar"><input id="sym" value="BTCUSDT"><select id="tf"></select><button id="pen">✎</button><button id="ind">EMA</button><button id="undo">↶</button><button id="redo">↷</button><button id="full">⛶</button><button id="share">⇪</button></div>
+<div class="bar"><button id="wl">Watchlist</button><button id="home">Chart</button><button id="rp">⏪ Replay</button><button id="key">API key</button></div>
+<script>
+const el = i => document.getElementById(i);
+if (!window.LightweightCharts) el('legend').textContent = 'Chart-ka ma soo degin. Hubi internet-ka.';
+const read = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch (e) { return d; } };
+const write = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} };
+const chart = LightweightCharts.createChart(el('chart'), {autoSize: true,
+  layout: {background: {color: '#0f0f0f'}, textColor: '#d1d4dc'},
+  grid: {vertLines: {color: '#1f222b'}, horzLines: {color: '#1f222b'}}, timeScale: {timeVisible: true}});
+const candles = chart.addCandlestickSeries({upColor: '#089981', downColor: '#f23645', borderVisible: false, wickUpColor: '#089981', wickDownColor: '#f23645'});
+const ema = chart.addLineSeries({color: '#e0a100', lineWidth: 2, priceLineVisible: false});
+const vol = chart.addHistogramSeries({priceScaleId: 'v', lastValueVisible: false, priceLineVisible: false});
+chart.priceScale('v').applyOptions({scaleMargins: {top: .8, bottom: 0}});
+const TF = {'1m':'1min','5m':'5min','15m':'15min','30m':'30min','1h':'1h','4h':'4h','1d':'1day','1w':'1week','1M':'1month'};
+el('tf').append(...Object.keys(TF).map(t => new Option(t, t, false, t === '1h')));
+const sym = () => el('sym').value.trim().toUpperCase();
+const crypto = s => /(USDT|USDC)$/.test(s);
+let bars = [], run = 0, timer;
+
+function show(d) {
+  bars = d;
+  const last = d.at(-1), prev = d.at(-2) || last;
+  const dec = Math.min(8, Math.max(2, ...d.slice(-30).map(x => (String(x.close).split('.')[1] || '').length)));
+  candles.applyOptions({priceFormat: {type: 'price', precision: dec, minMove: 10 ** -dec}});
+  candles.setData(d);
+  vol.setData(d.map(x => ({time: x.time, value: x.v, color: x.close >= x.open ? '#08998166' : '#f2364566'})));
+  let e = d[0].close;
+  ema.setData(d.map(x => ({time: x.time, value: e += (x.close - e) * 2 / 51})));
+  const ch = last.close - prev.close;
+  el('legend').innerHTML = '';
+  el('legend').append(`${sym()} · ${el('tf').value} · ${crypto(sym()) ? 'Binance' : 'Twelve Data'}`, document.createElement('br'), `${last.close}  ${ch >= 0 ? '+' : ''}${ch.toFixed(dec)} (${(ch / prev.close * 100).toFixed(2)}%)`);
+  el('legend').style.color = ch >= 0 ? '#2bbd9f' : '#ff5d6a';
+}
+async function get(s, tf) {
+  if (crypto(s)) {
+    const r = await fetch(`https://fapi.binance.com/fapi/v1/klines?symbol=${encodeURIComponent(s)}&interval=${tf}&limit=1000`);
+    if (!r.ok) throw Error('Coin lama helin (' + r.status + ')');
+    return (await r.json()).map(k => ({time: k[0] / 1000, open: +k[1], high: +k[2], low: +k[3], close: +k[4], v: +k[5]}));
+  }
+  const key = read('tdkey', '');
+  if (!key) throw Error('Stocks/forex: taabo API key oo geli key-ga Twelve Data.');
+  const j = await (await fetch(`https://api.twelvedata.com/time_series?symbol=${encodeURIComponent(s)}&interval=${TF[tf]}&outputsize=1000&timezone=UTC&order=ASC&apikey=${encodeURIComponent(key)}`)).json();
+  if (!j.values) throw Error(j.message || 'Xog lama helin');
+  return j.values.map(k => ({time: Date.parse(k.datetime.replace(' ', 'T') + (k.datetime.length > 10 ? 'Z' : '')) / 1000, open: +k.open, high: +k.high, low: +k.low, close: +k.close, v: +k.volume || 0}));
+}
+async function load(id) {
+  try {
+    const d = await get(sym(), el('tf').value);
+    if (id !== run) return;
+    show(d);
+  } catch (e) { if (id !== run) return; el('legend').textContent = e.message; }
+  timer = setTimeout(() => load(id), crypto(sym()) ? 4000 : 120000);
+}
+function restart() {
+  clearTimeout(timer); endReplay(); setTool('');
+  bars = []; candles.setData([]); ema.setData([]); vol.setData([]);
+  chart.priceScale('right').applyOptions({autoScale: true});
+  el('legend').textContent = 'Waa la soo dejinayaa…'; load(++run);
+}
+
+// ---- drawings ----
+const ICON = {'':'M13 3v20M3 13h20', trend:'M5 21L21 5M3 23a2 2 0 104 0a2 2 0 10-4 0M19 3a2 2 0 104 0a2 2 0 10-4 0', ray:'M7 13h17M3 13a2 2 0 104 0a2 2 0 10-4 0', fib:'M3 5h20M3 11h20M3 16h20M3 21h20', text:'M5 6V4h16v2M13 4v18M10 22h6', range:'M2 18L18 2l6 6L8 24zM7 13l3 3M11 9l2 2M15 5l3 3', long:'M4 4h18v9H4zM4 13h18v7H4M13 11V6M10 9l3-3l3 3', short:'M4 6h18v7H4zM4 13h18v9H4M13 15v5M10 17l3 3l3-3', mark:'M10 3h6v10h5l-8 10l-8-10h5z', brush:'M3 22c6 1 3-7 8-7s2 5-2 6M11 15L22 3', rect:'M5 6h16v14H5z', arrow:'M4 22L21 5M11 5h10v10', channel:'M3 17L17 3M9 23L23 9', del:'M7 7l12 12M19 7L7 19', clear:'M5 7h16M10 7V4h6v3M8 7l1 15h8l1-15'};
+const NEED = {trend:2, ray:1, fib:2, text:1, range:2, mark:1, rect:2, arrow:2, channel:3, long:1, short:1, drange:2, dprange:2};
+ICON.drange = 'M4 5v16M22 5v16M6 13h14M16 9l4 4l-4 4';
+ICON.dprange = 'M4 4h18v18H4zM13 7v12M7 13h12';
+const GROUPS = [
+  ['Lines', {trend:'Trend line', ray:'Horizontal ray', arrow:'Arrow', channel:'Parallel channel'}],
+  ['Fibonacci', {fib:'Fib retracement'}],
+  ['Shapes', {rect:'Rectangle', brush:'Brush'}],
+  ['Text', {text:'Text', mark:'Arrow mark'}],
+  ['Forecasting', {long:'Long position', short:'Short position'}],
+  ['Measurers', {range:'Price range', drange:'Date range', dprange:'Date and price range'}]];
+const svg = k => `<svg viewBox="0 0 26 26"><path d="${ICON[k]}"/></svg>`;
+const tbtn = (k, attr) => `<button ${attr} aria-label="${k}">${svg(k)}</button>`;
+el('tools').innerHTML = tbtn('', 'data-k=""') + GROUPS.map(([n, items], i) => tbtn(Object.keys(items)[0], `data-g="${i}"`)).join('') + tbtn('del', 'data-k="del"') + tbtn('clear', 'data-k="clear"');
+const cv = el('draw'), g = cv.getContext('2d');
+let shapes = read('draws2', {}), tool = '', sel = null, draft = null, drag = null, cur = [150, 200], undo = [], redo = [];
+const list = () => shapes[sym()] ||= [];
+const snap = () => { undo.push(JSON.stringify(list())); redo = []; };
+const save = () => write('draws2', shapes);
+function history(from, to) { if (!from.length) return; to.push(JSON.stringify(list())); shapes[sym()] = JSON.parse(from.pop()); sel = null; save(); }
+function axis() { const t = chart.timeScale(), a = t.logicalToCoordinate(0), b = t.logicalToCoordinate(1); return bars.length > 1 && a !== null && b !== null ? [a, b - a] : null; }
+function toIndex(t) {
+  const n = bars.length - 1, step = bars[n].time - bars[n - 1].time;
+  if (t <= bars[0].time) return (t - bars[0].time) / step;
+  if (t >= bars[n].time) return n + (t - bars[n].time) / step;
+  const i = bars.findIndex(b => b.time > t) - 1;
+  return i + (t - bars[i].time) / (bars[i + 1].time - bars[i].time);
+}
+function point(x, y) {
+  const [a, w] = axis(), i = (x - a) / w, n = bars.length - 1, step = bars[n].time - bars[n - 1].time, k = Math.max(0, Math.min(n - 1, Math.floor(i)));
+  const t = i <= 0 ? bars[0].time + i * step : i >= n ? bars[n].time + (i - n) * step : bars[k].time + (i - k) * (bars[k + 1].time - bars[k].time);
+  return {t, p: candles.coordinateToPrice(y)};
+}
+const xy = q => { const [a, w] = axis(); return [a + toIndex(q.t) * w, candles.priceToCoordinate(q.p)]; };
+const line = (a, b) => { g.beginPath(); g.moveTo(...a); g.lineTo(...b); g.stroke(); };
+function label(rows, x, y, color) {
+  g.font = '12px sans-serif';
+  const w = Math.max(...rows.map(r => g.measureText(r).width)) + 12;
+  g.fillStyle = color; g.fillRect(x - w / 2, y, w, rows.length * 15 + 3);
+  g.fillStyle = '#fff'; rows.forEach((r, i) => g.fillText(r, x - w / 2 + 6, y + 13 + i * 15));
+}
+// long/short: points are entry, target, stop
+function place(s) {
+  const [x, y] = xy(s.p[0]), up = s.k === 'long', right = Math.min(cv.width - 10, x + 120);
+  s.p = [s.p[0], point(right, y + (up ? -90 : 90)), point(right, y + (up ? 45 : -45))];
+}
+function adjust(s, i, q) {
+  if (s.k !== 'long' && s.k !== 'short') { s.p[i] = q; return; }
+  const [e, t, st] = s.p, up = s.k === 'long';
+  if (i === 0) { e.t = q.t; e.p = up ? Math.max(st.p, Math.min(t.p, q.p)) : Math.max(t.p, Math.min(st.p, q.p)); return; }
+  t.t = st.t = q.t;
+  const above = (i === 1) === up;
+  s.p[i].p = above ? Math.max(e.p, q.p) : Math.min(e.p, q.p);
+}
+const filled = k => ['rect', 'range', 'drange', 'dprange', 'long', 'short'].includes(k);
+function render(s) {
+  const P = s.p.map(xy), [a, b = a, c] = P, W = cv.width;
+  g.strokeStyle = g.fillStyle = s.c || '#2962ff'; g.lineWidth = s.w || 2; g.globalAlpha = filled(s.k) ? 1 : s.o ?? 1; g.font = '12px sans-serif';
+  if (s.k === 'trend' || s.k === 'arrow') line(a, b);
+  if (s.k === 'arrow') { const n = Math.atan2(b[1] - a[1], b[0] - a[0]); for (const d of [-.5, .5]) line(b, [b[0] - 12 * Math.cos(n + d), b[1] - 12 * Math.sin(n + d)]); }
+  if (s.k === 'ray') { line(a, [W, a[1]]); g.fillText(+s.p[0].p.toPrecision(7), a[0], a[1] - 4); }
+  if (s.k === 'brush') { g.beginPath(); P.forEach(q => g.lineTo(...q)); g.stroke(); }
+  if (s.k === 'rect') { const w = b[0] - a[0], h = b[1] - a[1]; g.strokeRect(...a, w, h); g.globalAlpha = s.o ?? .15; g.fillRect(...a, w, h); g.globalAlpha = 1; }
+  if (s.k.endsWith('range') && s.p[1]) {
+    const price = s.k !== 'drange', date = s.k !== 'range';
+    const d = s.p[1].p - s.p[0].p, n = Math.round(toIndex(s.p[1].t) - toIndex(s.p[0].t)), mins = Math.round(Math.abs(s.p[1].t - s.p[0].t) / 60);
+    g.strokeStyle = g.fillStyle = s.c || (price && d < 0 ? '#f23645' : '#2962ff');
+    g.globalAlpha = s.o ?? .2; g.fillRect(...a, b[0] - a[0], b[1] - a[1]); g.globalAlpha = 1;
+    const arrow = (from, to) => { line(from, to); const t = Math.atan2(to[1] - from[1], to[0] - from[0]); for (const k of [-.5, .5]) line(to, [to[0] - 10 * Math.cos(t + k), to[1] - 10 * Math.sin(t + k)]); };
+    const mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2, rows = [];
+    if (price) { line([a[0], a[1]], [b[0], a[1]]); line([a[0], b[1]], [b[0], b[1]]); arrow([mx, a[1]], [mx, b[1]]); rows.push(`${+d.toPrecision(5)} (${(d / s.p[0].p * 100).toFixed(2)}%)`); }
+    if (date) { line([a[0], a[1]], [a[0], b[1]]); line([b[0], a[1]], [b[0], b[1]]); arrow([a[0], my], [b[0], my]); rows.push(`${n} bars, ${mins < 60 ? mins + 'm' : mins < 1440 ? +(mins / 60).toFixed(1) + 'h' : +(mins / 1440).toFixed(1) + 'd'}`); }
+    const top = Math.min(a[1], b[1]), h = rows.length * 15 + 9;
+    label(rows, mx, top > h ? top - h : Math.max(a[1], b[1]) + 6, '#2a2e39');
+  }
+  if ((s.k === 'long' || s.k === 'short') && s.p[2]) {
+    const [e, t, st] = s.p, w = b[0] - a[0], pct = q => (Math.abs(q.p / e.p - 1) * 100).toFixed(2);
+    g.globalAlpha = s.o ?? .25;
+    g.fillStyle = '#089981'; g.fillRect(a[0], a[1], w, b[1] - a[1]);
+    g.fillStyle = '#f23645'; g.fillRect(a[0], a[1], w, c[1] - a[1]);
+    g.globalAlpha = 1; line(a, [b[0], a[1]]);
+    const mx = a[0] + w / 2;
+    label([`TP ${+t.p.toPrecision(7)} (${pct(t)}%)`], mx, b[1] - (t.p > e.p ? 20 : -3), '#089981');
+    label([`SL ${+st.p.toPrecision(7)} (${pct(st)}%)`], mx, c[1] - (st.p > e.p ? 20 : -3), '#f23645');
+    label([`R:R ${(Math.abs(t.p - e.p) / Math.abs(e.p - st.p || 1)).toFixed(2)}`], mx, a[1] - 9, s.c || '#2962ff');
+  }
+  if (s.k === 'fib' && s.p[1]) for (const f of [0, .236, .382, .5, .618, .786, 1]) { const pr = s.p[1].p + (s.p[0].p - s.p[1].p) * f, y = candles.priceToCoordinate(pr); line([a[0], y], [b[0], y]); g.fillText(f + '  ' + +pr.toPrecision(7), Math.min(a[0], b[0]), y - 3); }
+  if (s.k === 'channel') { line(a, b); if (c) { const slope = (b[1] - a[1]) / (b[0] - a[0] || 1), off = c[1] - a[1] - slope * (c[0] - a[0]); line([a[0], a[1] + off], [b[0], b[1] + off]); } }
+  if (s.k === 'text') { g.font = '16px sans-serif'; g.fillText(s.s || 'T', ...a); }
+  if (s.k === 'mark') { g.font = '26px sans-serif'; g.fillText('⬇', a[0] - 10, a[1]); }
+  if (s === sel) for (const [x, y] of s.k === 'brush' ? [a] : P) { g.beginPath(); g.arc(x, y, 7, 0, 7); g.stroke(); }
+}
+function paint() {
+  requestAnimationFrame(paint);
+  const w = chart.timeScale().width(), h = el('wrap').clientHeight - chart.timeScale().height();
+  if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+  g.clearRect(0, 0, w, h);
+  if (!axis()) return;
+  el('edit').hidden = !sel;
+  el('retext').hidden = sel?.k !== 'text';
+  list().forEach(render);
+  if (draft) render(draft);
+  if (NEED[tool]) { g.strokeStyle = '#ccc'; g.lineWidth = 1; g.setLineDash([4, 4]); line([0, cur[1]], [w, cur[1]]); line([cur[0], 0], [cur[0], h]); g.setLineDash([]); g.beginPath(); g.arc(...cur, 4, 0, 7); g.stroke(); }
+}
+function setTool(t) {
+  tool = t; draft = drag = null;
+  if (t !== 'sel') sel = null;
+  cv.style.pointerEvents = t ? 'auto' : 'none';
+  if (NEED[t]) cur = [cv.width / 2, cv.height / 2];
+  document.querySelectorAll('#tools button').forEach(b => b.classList.toggle('on', b.dataset.k === t || (b.dataset.g !== undefined && t in GROUPS[b.dataset.g][1])));
+}
+function near(x, y) {
+  for (const s of [...list()].reverse()) {
+    const P = s.p.map(xy);
+    const h = s.k === 'brush' ? -1 : P.findIndex(q => Math.hypot(x - q[0], y - q[1]) < 20);
+    if (h >= 0) return [s, P.length > 1 ? h : -1];
+    const xs = P.map(q => q[0]), ys = P.map(q => q[1]);
+    if (s.k === 'ray' ? x > xs[0] && Math.abs(y - ys[0]) < 18 : x > Math.min(...xs) - 16 && x < Math.max(...xs) + 16 && y > Math.min(...ys) - 18 && y < Math.max(...ys) + 18) return [s, -1];
+  }
+}
+chart.subscribeClick(ev => {
+  if (picking) return pick(ev.time);
+  const h = !tool && ev.point && axis() && near(ev.point.x, ev.point.y);
+  if (h) { setTool('sel'); sel = h[0]; el('color').value = sel.c || '#2962ff'; el('width').value = sel.w || 2; el('alpha').value = 100 * (sel.o ?? (filled(sel.k) ? .2 : 1)); }
+});
+cv.onpointerdown = ev => {
+  if (!axis()) return;
+  cv.setPointerCapture(ev.pointerId);
+  const x = ev.offsetX, y = ev.offsetY;
+  drag = {x, y, cur: [...cur], moved: false};
+  if (tool === 'brush') draft = {k: 'brush', p: [point(x, y)]};
+  if (tool === 'sel') {
+    const h = near(x, y);
+    if (!h) return setTool('');
+    snap(); sel = h[0]; el('color').value = sel.c || '#2962ff'; el('width').value = sel.w || 2; el('alpha').value = 100 * (sel.o ?? (filled(sel.k) ? .2 : 1)); drag.i = h[1]; drag.P = sel.p.map(xy);
+  }
+};
+cv.onpointermove = ev => {
+  if (!drag) return;
+  const x = ev.offsetX, y = ev.offsetY, dx = x - drag.x, dy = y - drag.y;
+  if (Math.hypot(dx, dy) > 8) drag.moved = true;
+  if (tool === 'brush') draft.p.push(point(x, y));
+  else if (tool === 'sel') {
+    if (drag.i >= 0) adjust(sel, drag.i, point(x, y));
+    else sel.p = drag.P.map(q => point(q[0] + dx, q[1] + dy));
+  } else {
+    // like TradingView: the finger pushes the cursor, so it never hides it
+    cur = [Math.max(0, Math.min(cv.width, drag.cur[0] + dx)), Math.max(0, Math.min(cv.height, drag.cur[1] + dy))];
+    if (draft) draft.p[draft.p.length - 1] = point(...cur);
+  }
+};
+cv.onpointerup = () => {
+  if (!drag) return;
+  const moved = drag.moved; drag = null;
+  if (tool === 'sel') return save();
+  if (tool === 'brush') { snap(); list().push(draft); save(); draft = null; return; }
+  if (moved) return;
+  if (!draft) draft = {k: tool, p: [point(...cur)]};
+  else draft.p[draft.p.length - 1] = point(...cur);
+  if (draft.p.length < NEED[tool]) { draft.p.push(point(...cur)); return; }
+  const s = draft;
+  if (s.k === 'long' || s.k === 'short') place(s);
+  if (s.k === 'text') { s.s = prompt('Qor qoraalka:'); if (!s.s) return setTool(''); }
+  snap(); list().push(s); save(); setTool('sel'); sel = s; el('color').value = s.c || '#2962ff'; el('width').value = 2; el('alpha').value = filled(s.k) ? 20 : 100;
+};
+function choose(k) {
+  el('menu').hidden = true;
+  if (k === 'del') { if (sel) { snap(); list().splice(list().indexOf(sel), 1); save(); setTool(''); } }
+  else if (k === 'clear') { if (confirm('Tirtir dhammaan?')) { snap(); list().length = 0; save(); setTool(''); } }
+  else setTool(k);
+}
+document.querySelectorAll('#tools [data-k]').forEach(b => b.onclick = () => choose(b.dataset.k));
+document.querySelectorAll('[data-g]').forEach(b => b.onclick = () => {
+  const [name, items] = GROUPS[b.dataset.g], m = el('menu');
+  if (!m.hidden && m.dataset.g === b.dataset.g) { m.hidden = true; return; }
+  setTool(''); m.dataset.g = b.dataset.g;
+  m.innerHTML = `<small>${name}</small>` + Object.entries(items).map(([k, t]) => `<button data-m="${k}">${svg(k)}${t}</button>`).join('');
+  m.querySelectorAll('[data-m]').forEach(x => x.onclick = () => {
+    const k = x.dataset.m;
+    // the group button now shows the last tool used
+    b.innerHTML = svg(k); choose(k);
+  });
+  m.hidden = false;
+});
+const change = (k, v) => { if (!sel) return; snap(); sel[k] = v; save(); };
+el('color').onchange = () => change('c', el('color').value);
+el('alpha').oninput = () => { if (sel) sel.o = el('alpha').value / 100; };
+el('alpha').onpointerdown = () => { if (sel) snap(); };
+el('alpha').onchange = save;
+el('width').onchange = () => change('w', +el('width').value);
+el('retext').onclick = () => { const t = prompt('Qoraalka:', sel?.s); if (t) change('s', t); };
+el('remove').onclick = () => { if (!sel) return; snap(); list().splice(list().indexOf(sel), 1); save(); setTool(''); };
+// quick colours
+el('edit').prepend(...['#2962ff', '#089981', '#f23645', '#ff9800', '#ffeb3b', '#9c27b0'].map(col => {
+  const b = document.createElement('button'); b.className = 'c'; b.style.background = col; b.setAttribute('aria-label', col);
+  b.onclick = () => change('c', col); return b;
+}));
+
+// ---- replay ----
+let full = null, cut = 0, player = null, pos = null, lines = [], done = [], picking = false;
+function stats(note = '') { const w = done.filter(r => r > 0).length; el('stats').textContent = `${note} Trades: ${done.length} | Guul: ${done.length ? Math.round(w / done.length * 100) : 0}% | Wadar: ${done.reduce((a, r) => a + r, 0).toFixed(2)}%`; }
+function pause() { clearInterval(player); player = null; el('play').textContent = '▶'; }
+function clearPos() { lines.forEach(l => candles.removePriceLine(l)); lines = []; pos = null; }
+function endReplay() { pause(); clearPos(); full = null; picking = false; done = []; el('replay').hidden = true; el('rp').textContent = '⏪ Replay'; }
+function pick(time) {
+  const i = bars.findIndex(d => d.time === time);
+  if (i < 1) return;
+  picking = false; clearTimeout(timer); run++; full = bars; cut = i + 1;
+  show(full.slice(0, cut)); chart.timeScale().scrollToRealTime(); stats('Replay.');
+}
+function exit(price, why) { const r = (price / pos.entry - 1) * 100 * pos.side; done.push(r); clearPos(); stats(`${why}: ${r.toFixed(2)}%.`); }
+function next() {
+  if (!full) return;
+  if (cut >= full.length) return pause();
+  const d = full[cut++];
+  show(full.slice(0, cut));
+  if (!pos) return;
+  const up = pos.side > 0;
+  if (up ? d.low <= pos.sl : d.high >= pos.sl) exit(up ? Math.min(d.open, pos.sl) : Math.max(d.open, pos.sl), 'SL');
+  else if (up ? d.high >= pos.tp : d.low <= pos.tp) exit(pos.tp, 'TP');
+}
+function enter(side) {
+  const sl = +el('sl').value, tp = +el('tp').value;
+  if (!full || pos || !(sl > 0 && tp > 0)) return;
+  const entry = bars.at(-1).close;
+  pos = {side, entry, sl: entry * (1 - side * sl / 100), tp: entry * (1 + side * tp / 100)};
+  lines = [[entry, '#2962ff', 'Entry'], [pos.sl, '#f23645', 'SL'], [pos.tp, '#089981', 'TP']].map(([price, color, title]) => candles.createPriceLine({price, color, title}));
+  stats(side > 0 ? 'Long furan.' : 'Short furan.');
+}
+el('rp').onclick = () => {
+  if (full || picking) return restart();
+  if (!axis()) return;
+  setTool(''); picking = true; el('replay').hidden = false; el('rp').textContent = '✕ Ka bax Replay'; el('stats').textContent = 'Taabo shumaca aad ka bilaabayso.';
+};
+el('play').onclick = () => { if (player) return pause(); if (!full) return; el('play').textContent = '⏸'; player = setInterval(next, 700); };
+el('next').onclick = () => { pause(); next(); };
+el('long').onclick = () => enter(1);
+el('short').onclick = () => enter(-1);
+el('close').onclick = () => { if (pos) exit(bars.at(-1).close, 'Gacanta'); };
+
+// ---- bars ----
+el('sym').onchange = el('tf').onchange = restart;
+el('sym').onfocus = () => el('sym').select();
+el('pen').onclick = () => { el('menu').hidden = true; el('tools').hidden = !el('tools').hidden; setTool(''); };
+el('ind').onclick = () => ema.applyOptions({visible: !ema.options().visible});
+el('undo').onclick = () => history(undo, redo);
+el('redo').onclick = () => history(redo, undo);
+el('full').onclick = () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.();
+el('share').onclick = () => {
+  const shot = chart.takeScreenshot(), c = shot.getContext('2d');
+  c.drawImage(cv, 0, 0, shot.width * cv.width / el('chart').clientWidth, shot.height * cv.height / el('chart').clientHeight);
+  const a = document.createElement('a'); a.href = shot.toDataURL(); a.download = sym().replace('/', '') + '.png'; a.click();
+};
+let coins = [];
+el('wl').onclick = () => {
+  let mine = read('watch2', ['BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'BNBUSDT', 'EUR/USD', 'XAU/USD', 'AAPL', 'TSLA']);
+  const w = el('watch'), make = (tag, props) => Object.assign(document.createElement(tag), props);
+  const input = make('input', {placeholder: 'Raadi coin, tusaale PEPE', autocomplete: 'off'});
+  input.style.cssText = 'width:100%;padding:12px;border-radius:8px';
+  const box = make('div', {});
+  const open = s => { w.hidden = true; el('sym').value = s; restart(); };
+  const row = (s, icon, act) => {
+    const r = make('div', {}); r.style.display = 'flex';
+    const b = make('button', {textContent: s, onclick: () => open(s)}), x = make('button', {textContent: icon, onclick: act});
+    x.style.width = '64px'; x.style.textAlign = 'center'; r.append(b, x); return r;
+  };
+  const add = s => { if (!mine.includes(s)) mine.push(s); write('watch2', mine); input.value = ''; draw(); };
+  function draw() {
+    const q = input.value.trim().toUpperCase();
+    if (!q) return box.replaceChildren(...mine.map(s => row(s, '✕', () => { mine = mine.filter(m => m !== s); write('watch2', mine); draw(); })));
+    const found = coins.filter(c => c.includes(q)).slice(0, 30);
+    if (!found.includes(q)) found.push(q);
+    box.replaceChildren(...found.map(s => row(s, mine.includes(s) ? '✓' : '+', () => add(s))));
+  }
+  input.oninput = draw;
+  w.replaceChildren(input, box); w.hidden = false; draw();
+  if (!coins.length) fetch('https://fapi.binance.com/fapi/v1/exchangeInfo').then(r => r.json())
+    .then(j => { coins = j.symbols.filter(x => x.status === 'TRADING').map(x => x.symbol); draw(); })
+    .catch(() => { input.placeholder = 'Liiska lama soo dejin; magaca oo dhan qor'; });
+};
+el('home').onclick = () => el('watch').hidden = true;
+el('key').onclick = () => { const k = prompt('Twelve Data API key (bilaash: twelvedata.com):', read('tdkey', '')); if (k !== null) { write('tdkey', k.trim()); restart(); } };
+paint(); restart();
+</script></body></html>
