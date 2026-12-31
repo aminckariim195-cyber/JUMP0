@@ -266,7 +266,12 @@ cv.onpointerdown = ev => {
   if (!axis()) return;
   cv.setPointerCapture(ev.pointerId);
   const x = ev.offsetX, y = ev.offsetY;
-  drag = {x, y, cur: [...cur], moved: false};
+  drag = {x, y, moved: false};
+  if (NEED[tool]) {
+    cur = [x, y];
+    if (!draft) { drag.fresh = true; draft = {k: tool, p: [point(x, y)]}; if (NEED[tool] > 1) draft.p.push(point(x, y)); }
+    else draft.p[draft.p.length - 1] = point(x, y);
+  }
   if (tool === 'brush') draft = {k: 'brush', p: [point(x, y)]};
   if (tool === 'sel') {
     const h = near(x, y);
@@ -283,19 +288,18 @@ cv.onpointermove = ev => {
     if (drag.i >= 0) adjust(sel, drag.i, point(x, y));
     else sel.p = drag.P.map(q => point(q[0] + dx, q[1] + dy));
   } else {
-    // like TradingView: the finger pushes the cursor, so it never hides it
-    cur = [Math.max(0, Math.min(cv.width, drag.cur[0] + dx)), Math.max(0, Math.min(cv.height, drag.cur[1] + dy))];
-    if (draft) draft.p[draft.p.length - 1] = point(...cur);
+    cur = [x, y];
+    if (draft) draft.p[draft.p.length - 1] = point(x, y);
   }
 };
+cv.onpointercancel = () => { drag = draft = null; };
 cv.onpointerup = () => {
   if (!drag) return;
-  const moved = drag.moved; drag = null;
+  const {moved, fresh} = drag; drag = null;
   if (tool === 'sel') return save();
   if (tool === 'brush') { snap(); list().push(draft); save(); draft = null; return; }
-  if (moved) return;
-  if (!draft) draft = {k: tool, p: [point(...cur)]};
-  else draft.p[draft.p.length - 1] = point(...cur);
+  // a plain tap for the first point: wait for the second
+  if (fresh && !moved && NEED[tool] > 1) return;
   if (draft.p.length < NEED[tool]) { draft.p.push(point(...cur)); return; }
   const s = draft;
   if (s.k === 'long' || s.k === 'short') place(s);
