@@ -105,7 +105,7 @@ function show(d) {
   ema.setData(d.map(x => ({time: x.time, value: e += (x.close - e) * 2 / 51})));
   const ch = last.close - prev.close;
   el('legend').innerHTML = '';
-  el('legend').append(`v9 · ${sym()} · ${el('tf').value} · ${crypto(sym()) ? 'Binance' : 'Twelve Data'}`, document.createElement('br'), `${last.close}  ${ch >= 0 ? '+' : ''}${ch.toFixed(dec)} (${(ch / prev.close * 100).toFixed(2)}%)`);
+  el('legend').append(`v10 · ${sym()} · ${el('tf').value} · ${crypto(sym()) ? 'Binance' : 'Twelve Data'}`, document.createElement('br'), `${last.close}  ${ch >= 0 ? '+' : ''}${ch.toFixed(dec)} (${(ch / prev.close * 100).toFixed(2)}%)`);
   el('legend').style.color = ch >= 0 ? '#2bbd9f' : '#ff5d6a';
 }
 async function get(s, tf) {
@@ -422,7 +422,7 @@ async function tickers() {
   try {
     const all = await (await fetch('https://fapi.binance.com/fapi/v1/ticker/24hr')).json();
     tick = Object.fromEntries(all.filter(t => crypto(t.symbol) && t.closeTime > Date.now() - 36e5).map(t => [t.symbol, {price: +t.lastPrice, pct: +t.priceChangePercent, vol: +t.quoteVolume}]));
-    render();
+    renderWatch();
   } catch (e) {}
 }
 // stocks and forex: the free key allows only a few quotes a minute, so cache them
@@ -436,7 +436,7 @@ async function askQuotes() {
       const q = await (await fetch(`https://api.twelvedata.com/quote?symbol=${encodeURIComponent(x)}&apikey=${encodeURIComponent(key)}`)).json();
       if (q.code === 429) break;
       quotes[x] = q.close ? {price: +q.close, pct: +q.percent_change, at: Date.now()} : {at: Date.now()};
-      write('quotes', quotes); render();
+      write('quotes', quotes); renderWatch();
     } catch (e) { break; }
   }
   asking = false;
@@ -457,21 +457,21 @@ function chip(text, on, act) {
   c.style.cssText = `width:auto;flex:none;padding:8px 12px;border:0;border-radius:6px;background:${on ? '#2962ff' : '#2a2e39'}`;
   return c;
 }
-function render() {
-  const go = t => () => { tab = t; adding = false; search.value = ''; render(); askQuotes(); };
+function renderWatch() {
+  const go = t => () => { tab = t; adding = false; search.value = ''; renderWatch(); askQuotes(); };
   tabs.replaceChildren(...lists.map((l, i) => chip(l.name, tab === i, go(i))),
-    chip('+ Add list', false, () => { const n = prompt('Magaca liiska:'); if (n) { lists.push({name: n, items: []}); keep(); go(lists.length - 1)(); adding = true; render(); search.focus(); } }),
+    chip('+ Add list', false, () => { const n = prompt('Magaca liiska:'); if (n) { lists.push({name: n, items: []}); keep(); go(lists.length - 1)(); adding = true; renderWatch(); search.focus(); } }),
     chip('Gainers', tab === 'up', go('up')), chip('Losers', tab === 'down', go('down')));
   const q = search.value.trim().toUpperCase(), mine = lists[typeof tab === 'number' ? tab : 0];
-  const add = x => () => { if (!mine.items.includes(x)) mine.items.push(x); keep(); search.value = ''; render(); askQuotes(); };
+  const add = x => () => { if (!mine.items.includes(x)) mine.items.push(x); keep(); search.value = ''; renderWatch(); askQuotes(); };
   if (q || adding) {
     const all = [...Object.keys(tick).sort((a, b) => tick[b].vol - tick[a].vol), ...OTHER];
     // names that start with what was typed come first
     const found = all.filter(x => x.includes(q)).sort((a, b) => b.startsWith(q) - a.startsWith(q)).slice(0, 50);
     if (q && !found.includes(q)) found.push(q);
-    const toggle = x => () => { const n = mine.items.indexOf(x); if (n < 0) mine.items.push(x); else mine.items.splice(n, 1); keep(); render(); };
+    const toggle = x => () => { const n = mine.items.indexOf(x); if (n < 0) mine.items.push(x); else mine.items.splice(n, 1); keep(); renderWatch(); };
     return body.replaceChildren(make('p', 'Dooro, kadibna Dhammee · ' + mine.name),
-      chip('✓ Dhammee', true, () => { adding = false; search.value = ''; render(); askQuotes(); }),
+      chip('✓ Dhammee', true, () => { adding = false; search.value = ''; renderWatch(); askQuotes(); }),
       ...found.map(x => row(x, mine.items.includes(x) ? '✓' : '+', toggle(x), toggle(x))));
   }
   if (typeof tab !== 'number') {
@@ -483,14 +483,14 @@ function render() {
   for (const k of ['Stocks', 'Futures', 'Crypto', 'Forex']) {
     const items = mine.items.filter(x => kind(x) === k);
     if (!items.length) continue;
-    out.push(chip((closed[k] ? '› ' : '⌄ ') + k, false, () => { closed[k] = !closed[k]; render(); }));
-    if (!closed[k]) out.push(...items.map(x => row(x, '✕', () => { mine.items = mine.items.filter(m => m !== x); keep(); render(); })));
+    out.push(chip((closed[k] ? '› ' : '⌄ ') + k, false, () => { closed[k] = !closed[k]; renderWatch(); }));
+    if (!closed[k]) out.push(...items.map(x => row(x, '✕', () => { mine.items = mine.items.filter(m => m !== x); keep(); renderWatch(); })));
   }
-  if (lists.length > 1) out.push(chip('Tirtir liiskan', false, () => { if (confirm('Tirtir ' + mine.name + '?')) { lists.splice(tab, 1); tab = 0; keep(); render(); } }));
+  if (lists.length > 1) out.push(chip('Tirtir liiskan', false, () => { if (confirm('Tirtir ' + mine.name + '?')) { lists.splice(tab, 1); tab = 0; keep(); renderWatch(); } }));
   body.replaceChildren(...out);
 }
-search.oninput = render;
-el('wl').onclick = () => { el('watch').hidden = false; render(); tickers(); askQuotes(); };
+search.oninput = renderWatch;
+el('wl').onclick = () => { el('watch').hidden = false; renderWatch(); tickers(); askQuotes(); };
 setInterval(() => { if (!el('watch').hidden && !document.hidden) tickers(); }, 15000);
 el('home').onclick = () => el('watch').hidden = true;
 el('key').onclick = () => { const k = prompt('Twelve Data API key (bilaash: twelvedata.com):', read('tdkey', '')); if (k !== null) { write('tdkey', k.trim()); restart(); } };
