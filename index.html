@@ -105,7 +105,7 @@ function show(d) {
   ema.setData(d.map(x => ({time: x.time, value: e += (x.close - e) * 2 / 51})));
   const ch = last.close - prev.close;
   el('legend').innerHTML = '';
-  el('legend').append(`v10 · ${sym()} · ${el('tf').value} · ${crypto(sym()) ? 'Binance' : 'Twelve Data'}`, document.createElement('br'), `${last.close}  ${ch >= 0 ? '+' : ''}${ch.toFixed(dec)} (${(ch / prev.close * 100).toFixed(2)}%)`);
+  el('legend').append(`v11 · ${sym()} · ${el('tf').value} · ${crypto(sym()) ? 'Binance' : 'Twelve Data'}`, document.createElement('br'), `${last.close}  ${ch >= 0 ? '+' : ''}${ch.toFixed(dec)} (${(ch / prev.close * 100).toFixed(2)}%)`);
   el('legend').style.color = ch >= 0 ? '#2bbd9f' : '#ff5d6a';
 }
 async function get(s, tf) {
@@ -147,6 +147,30 @@ const GROUPS = [
   ['Text', {text:'Text', mark:'Arrow mark'}],
   ['Forecasting', {long:'Long position', short:'Short position'}],
   ['Measurers', {range:'Price range', drange:'Date range', dprange:'Date and price range'}]];
+Object.assign(NEED, {path: 99, vprof: 2, emoji: 1, sticker: 1, idea: 1, image: 1});
+Object.assign(ICON, {path: 'M3 20l6-9l6 5l8-12M19 4h4v4', vprof: 'M4 3v20M4 5h9v4H4M4 11h17v4H4M4 17h12v4H4', emoji: 'M13 3a10 10 0 100 20a10 10 0 100-20M8 15q5 5 10 0M9 10h1M16 10h1', sticker: 'M4 4h18v10l-8 8H4zM14 22v-8h8', idea: 'M9 17a7 7 0 118 0v3H9zM10 23h6', image: 'M3 5h20v16H3zM3 18l6-6l5 5l3-3l6 6M17 9h1'});
+GROUPS[0][1].path = 'Path';
+GROUPS.push(['Volume', {vprof: 'Volume profile'}], ['Icons', {emoji: 'Emoji', sticker: 'Sticker', idea: 'Idea', image: 'Image'}]);
+const PICKS = {emoji: '😀 😂 😎 🤔 😱 🔥 🚀 🌙 💎 💰 🐂 🐻 ✅ ❌ ⚠️ ⭐ 👀 🎯 📈 📉'.split(' '), sticker: ['BUY 🚀', 'SELL 🔻', 'TP ✅', 'SL ❌', 'HODL 💎', 'WAIT ⏳', 'BREAKOUT ⚡', 'JUMP0 🐸']};
+let chosen = '';
+const images = {};
+const picture = src => images[src] ||= Object.assign(new Image(), {src});
+const file = Object.assign(document.createElement('input'), {type: 'file', accept: 'image/*'});
+file.onchange = () => {
+  const f = file.files[0]; if (!f) return;
+  const r = new FileReader();
+  r.onload = () => { const im = new Image(); im.onload = () => {
+    // shrink so it fits in phone storage
+    const c = document.createElement('canvas'), k = Math.min(1, 320 / Math.max(im.width, im.height));
+    c.width = im.width * k; c.height = im.height * k; c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
+    chosen = c.toDataURL('image/webp', .8); setTool('image');
+  }; im.src = r.result; };
+  r.readAsDataURL(f); file.value = '';
+};
+const doneBtn = document.createElement('button');
+doneBtn.textContent = '✓ Dhammee path'; doneBtn.hidden = true;
+doneBtn.style.cssText = 'position:absolute;right:70px;top:8px;z-index:8;background:#2962ff;color:#fff;border-radius:6px';
+el('wrap').append(doneBtn);
 const svg = k => `<svg viewBox="0 0 26 26"><path d="${ICON[k]}"/></svg>`;
 const tbtn = (k, attr) => `<button ${attr} aria-label="${k}">${svg(k)}</button>`;
 el('tools').innerHTML = tbtn('', 'data-k=""') + GROUPS.map(([n, items], i) => tbtn(Object.keys(items)[0], `data-g="${i}"`)).join('') + tbtn('del', 'data-k="del"') + tbtn('clear', 'data-k="clear"');
@@ -190,13 +214,36 @@ function adjust(s, i, q) {
   const above = (i === 1) === up;
   s.p[i].p = above ? Math.max(e.p, q.p) : Math.min(e.p, q.p);
 }
-const filled = k => ['rect', 'range', 'drange', 'dprange', 'long', 'short'].includes(k);
+const filled = k => ['vprof', 'rect', 'range', 'drange', 'dprange', 'long', 'short'].includes(k);
 function render(s) {
   const P = s.p.map(xy), [a, b = a, c] = P, W = cv.width;
   g.strokeStyle = g.fillStyle = s.c || '#2962ff'; g.lineWidth = s.w || 2; g.globalAlpha = filled(s.k) ? 1 : s.o ?? 1; g.font = '12px sans-serif';
   if (s.k === 'trend' || s.k === 'arrow') line(a, b);
   if (s.k === 'arrow') { const n = Math.atan2(b[1] - a[1], b[0] - a[0]); for (const d of [-.5, .5]) line(b, [b[0] - 12 * Math.cos(n + d), b[1] - 12 * Math.sin(n + d)]); }
   if (s.k === 'ray') { line(a, [W, a[1]]); g.fillText(+s.p[0].p.toPrecision(7), a[0], a[1] - 4); }
+  const size = (s.w || 2) / 2;
+  if (s.k === 'path') { g.beginPath(); P.forEach(q => g.lineTo(...q)); g.stroke(); P.forEach(q => g.fillRect(q[0] - 2, q[1] - 2, 4, 4)); }
+  if (s.k === 'emoji') { g.font = `${30 * size}px sans-serif`; g.textAlign = 'center'; g.fillStyle = '#fff'; g.fillText(s.s, a[0], a[1] + 10 * size); g.textAlign = 'start'; }
+  if (s.k === 'sticker') { g.font = `bold ${14 * size}px sans-serif`; const w = g.measureText(s.s).width + 16; g.fillRect(a[0] - w / 2, a[1] - 13 * size, w, 26 * size); g.fillStyle = '#fff'; g.textAlign = 'center'; g.fillText(s.s, a[0], a[1] + 5 * size); g.textAlign = 'start'; }
+  if (s.k === 'idea') { g.font = '24px sans-serif'; g.fillText('💡', a[0] - 12, a[1] + 8); if (s.s) label([s.s], a[0], a[1] + 14, s.c || '#2962ff'); }
+  if (s.k === 'image') { const im = picture(s.src), w = 140 * size, h = w * (im.height / im.width || 1); if (im.complete && im.width) g.drawImage(im, a[0] - w / 2, a[1] - h / 2, w, h); }
+  if (s.k === 'vprof' && s.p[1]) {
+    const [i0, i1] = s.p.map(q => Math.round(toIndex(q.t))).sort((m, n) => m - n), part = bars.slice(Math.max(0, i0), Math.max(0, i1 + 1));
+    if (part.length) {
+      const hi = Math.max(...part.map(x => x.high)), lo = Math.min(...part.map(x => x.low)), N = 24, step = (hi - lo) / N || 1, rows = Array(N).fill(0);
+      part.forEach(x => {
+        const from = Math.max(0, Math.floor((x.low - lo) / step)), to = Math.min(N - 1, Math.floor((x.high - lo) / step));
+        for (let k = from; k <= to; k++) rows[k] += x.v / (to - from + 1);
+      });
+      s.p[0].p = hi; s.p[1].p = lo;
+      const left = Math.min(a[0], b[0]), wide = Math.max(60, Math.abs(b[0] - a[0])), max = Math.max(...rows) || 1;
+      rows.forEach((v, k) => {
+        const y = candles.priceToCoordinate(lo + (k + 1) * step), h = candles.priceToCoordinate(lo + k * step) - y;
+        g.globalAlpha = s.o ?? .45; g.fillStyle = v === max ? '#ff9800' : s.c || '#2962ff'; g.fillRect(left, y, wide * v / max, Math.max(1, h - 1));
+      });
+      g.globalAlpha = 1; g.strokeRect(left, candles.priceToCoordinate(hi), wide, candles.priceToCoordinate(lo) - candles.priceToCoordinate(hi));
+    }
+  }
   if (s.k === 'brush') { g.beginPath(); P.forEach(q => g.lineTo(...q)); g.stroke(); }
   if (s.k === 'rect') { const w = b[0] - a[0], h = b[1] - a[1]; g.strokeRect(...a, w, h); g.globalAlpha = s.o ?? .15; g.fillRect(...a, w, h); g.globalAlpha = 1; }
   if (s.k.endsWith('range') && s.p[1]) {
@@ -247,6 +294,7 @@ function paint() {
   if (NEED[tool]) { g.strokeStyle = '#ccc'; g.lineWidth = 1; g.setLineDash([4, 4]); line([0, cur[1]], [w, cur[1]]); line([cur[0], 0], [cur[0], h]); g.setLineDash([]); g.beginPath(); g.arc(...cur, 4, 0, 7); g.stroke(); }
 }
 function setTool(t) {
+  doneBtn.hidden = true;
   tool = t; draft = drag = null;
   if (t !== 'sel') sel = null;
   cv.style.pointerEvents = t ? 'auto' : 'none';
@@ -273,6 +321,7 @@ cv.onpointerdown = ev => {
   cv.setPointerCapture(ev.pointerId);
   const x = ev.offsetX, y = ev.offsetY;
   drag = {x, y, moved: false};
+  if (tool === 'path') { cur = [x, y]; return; }
   if (NEED[tool]) {
     cur = [x, y];
     if (!draft) { drag.fresh = true; draft = {k: tool, p: [point(x, y)]}; if (NEED[tool] > 1) draft.p.push(point(x, y)); }
@@ -299,11 +348,16 @@ cv.onpointermove = ev => {
     if (draft) draft.p[draft.p.length - 1] = point(x, y);
   }
 };
+doneBtn.onclick = () => { const s = draft; if (!s) return; snap(); list().push(s); save(); setTool('sel'); sel = s; };
 cv.onpointercancel = () => { drag = draft = null; };
 cv.onpointerup = () => {
   if (!drag) return;
   if (drag.cut) { drag = null; const [a, w] = axis(); return pick(Math.round((cur[0] - a) / w)); }
   const {moved, fresh} = drag; drag = null;
+  if (tool === 'path') {
+    (draft ||= {k: 'path', p: []}).p.push(point(...cur));
+    doneBtn.hidden = draft.p.length < 2; return;
+  }
   if (tool === 'sel') return save();
   if (tool === 'brush') { snap(); list().push(draft); save(); draft = null; return; }
   // a plain tap for the first point: wait for the second
@@ -311,11 +365,21 @@ cv.onpointerup = () => {
   if (draft.p.length < NEED[tool]) { draft.p.push(point(...cur)); return; }
   const s = draft;
   if (s.k === 'long' || s.k === 'short') place(s);
-  if (s.k === 'text') { s.s = prompt('Qor qoraalka:'); if (!s.s) return setTool(''); }
+  if (s.k === 'text' || s.k === 'idea') { s.s = prompt(s.k === 'idea' ? 'Qor fikradda:' : 'Qor qoraalka:'); if (!s.s) return setTool(''); }
+  if (PICKS[s.k]) s.s = chosen;
+  if (s.k === 'image') s.src = chosen;
   snap(); list().push(s); save(); setTool('sel'); sel = s; el('color').value = s.c || '#2962ff'; el('width').value = 2; el('alpha').value = filled(s.k) ? 20 : 100;
 };
 function choose(k) {
-  el('menu').hidden = true;
+  const m = el('menu');
+  m.hidden = true;
+  if (k === 'image') { setTool(''); file.click(); return; }
+  if (PICKS[k]) {
+    setTool('');
+    m.dataset.g = k;
+    m.replaceChildren(...PICKS[k].map(x => Object.assign(document.createElement('button'), {textContent: x, onclick: () => { chosen = x; m.hidden = true; setTool(k); }})));
+    m.hidden = false; return;
+  }
   if (k === 'del') { if (sel) { snap(); list().splice(list().indexOf(sel), 1); save(); setTool(''); } }
   else if (k === 'clear') { if (confirm('Tirtir dhammaan?')) { snap(); list().length = 0; save(); setTool(''); } }
   else setTool(k);
